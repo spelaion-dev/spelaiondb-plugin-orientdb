@@ -1,30 +1,40 @@
 //! The conformance set of SpelaionDB's plugin protocol, run against this plugin's own program
 //! (ADR-042): it starts, speaks the protocol's version, opens sessions, returns results in the
-//! order the contract says, fails without hanging, obeys a cancel while a statement runs and
-//! ends when its input closes. What the engine's types look like is the engine's own tests.
+//! order the contract says, fails without hanging and ends when its input closes. An OrientDB
+//! statement cannot be cancelled through the HTTP API, so the set's cancel check is skipped.
+//!
+//! It needs the test server (`ci/services.sh`, `SPELAION_TEST_ORIENTDB=127.0.0.1:12480`).
+//! Without the variable it is skipped, which does not count as tested.
 
-use spelaion_driver_api::ConnectParams;
+use spelaion_driver_api::{ConnectParams, Secret};
 use spelaion_plugin_host::conformance::{Target, assert_conforms};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_spelaiondb-plugin-example");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_spelaiondb-plugin-orientdb");
 
 #[tokio::test]
-async fn the_plugin_conforms() {
-    let target = Target {
-        program: PROGRAM.into(),
-        engine: "example".into(),
-        // A plugin of a server reads where it is from the environment, as SpelaionDB's own
-        // tests do, and skips this test (saying so) when it is not set.
-        params: ConnectParams {
-            database: "main".into(),
-            ..Default::default()
-        },
-        one_row: "select 1".into(),
-        refused: "select * from a_table_that_is_not_there".into(),
-        // A statement that runs until it is cancelled; `None` for an engine that cannot cancel.
-        slow: Some("wait".into()),
+async fn the_plugin_conforms_on_orientdb() {
+    let Ok(addr) = std::env::var("SPELAION_TEST_ORIENTDB") else {
+        eprintln!("SPELAION_TEST_ORIENTDB not set: test skipped");
+        return;
     };
-    assert_conforms(&target).await;
+    let (host, port) = addr.rsplit_once(':').expect("host:port");
+    let params = ConnectParams {
+        host: host.into(),
+        port: port.parse().expect("a port"),
+        user: "admin".into(),
+        password: Some(Secret::new("spelaion")),
+        database: "spelaion".into(),
+        ..Default::default()
+    };
+    assert_conforms(&Target {
+        program: PROGRAM.into(),
+        engine: "orientdb".into(),
+        params,
+        one_row: "SELECT 1 AS one".into(),
+        refused: "SELECT FROM A_CLASS_THAT_IS_NOT_THERE".into(),
+        slow: None,
+    })
+    .await;
 }
 
 /// `plugin.toml` is what SpelaionDB's pin says of this plugin: it must be what the program

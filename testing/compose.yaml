@@ -1,0 +1,37 @@
+# The tests' servers: OrientDB 3.2.58 (the official image, by digest), its HTTP API on 12480,
+# and the same behind TLS on 12443 (a certificate for orientdb.spelaion.test signed by
+# keys/ca.crt, from testing/gen-keys.sh). The server's root password is `spelaion-root`; the
+# health check creates the database `spelaion` (a graph database) whose `admin` logs in with
+# `spelaion`, the way the tests connect. Bounded, as in SpelaionDB's testing/docker: 768 MB, with
+# a 384 MB heap and a 128 MB disk cache.
+name: spelaion-plugin-orientdb
+
+services:
+  orientdb:
+    image: orientdb@sha256:2d4e2e18dc154f232e303cef4d1d8f1954893fdf2f7005756ff893d691635cb6
+    mem_limit: 768m
+    environment:
+      ORIENTDB_ROOT_PASSWORD: spelaion-root
+      ORIENTDB_OPTS_MEMORY: -Xms256m -Xmx384m -XX:MaxDirectMemorySize=128m
+      ORIENTDB_SETTINGS: -Dstorage.diskCache.bufferSize=128 -XX:ActiveProcessorCount=2
+    ports:
+      - "127.0.0.1:12480:2480"
+    healthcheck:
+      # Healthy once the database answers its admin: created on the first check, as the image
+      # creates none.
+      test: ["CMD-SHELL", "curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null || (curl -sf -u root:spelaion-root -X POST -H 'Content-Type: application/json' -d '{\"adminPassword\":\"spelaion\"}' http://127.0.0.1:2480/database/spelaion/plocal/graph -o /dev/null && curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null)"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+
+  tls:
+    image: haproxy:3.2-alpine
+    mem_limit: 128m
+    depends_on:
+      orientdb:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:12443:2443"
+    volumes:
+      - ./tls/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./keys/server.pem:/usr/local/etc/haproxy/server.pem:ro
